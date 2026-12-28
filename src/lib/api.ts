@@ -1,8 +1,18 @@
 const rawApiUrl = (import.meta.env.VITE_API_URL || "http://localhost:5001").replace(/\/+$/, "");
 const BACKEND_URL = `${rawApiUrl}/api/auth`;
 
+function getStoredToken() {
+  return localStorage.getItem("goal_tracker_token") || sessionStorage.getItem("goal_tracker_token");
+}
+
+function handleUnauthorizedResponse(status: number, authenticated: boolean) {
+  if (authenticated && status === 401 && typeof window !== "undefined") {
+    window.dispatchEvent(new Event("goal-tracker:unauthorized"));
+  }
+}
+
 async function callBackend(endpoint: string, body: Record<string, unknown>, authenticated = false) {
-  const token = authenticated ? sessionStorage.getItem("goal_tracker_token") : null;
+  const token = authenticated ? getStoredToken() : null;
   const res = await fetch(`${BACKEND_URL}/${endpoint}`, {
     method: "POST",
     headers: {
@@ -13,6 +23,7 @@ async function callBackend(endpoint: string, body: Record<string, unknown>, auth
   });
 
   if (!res.ok) {
+    handleUnauthorizedResponse(res.status, authenticated);
     const errorData = await res.json().catch(() => ({ error: "Unknown error" }));
     const errorMessage =
       errorData.error ||
@@ -101,7 +112,7 @@ export type GoalTaskBreakdown = {
 };
 
 async function callAuthenticatedApi(path: string, method = "POST", body?: Record<string, unknown>) {
-  const token = sessionStorage.getItem("goal_tracker_token");
+  const token = getStoredToken();
   const response = await fetch(`${BACKEND_URL}/${path}`, {
     method,
     headers: {
@@ -112,6 +123,7 @@ async function callAuthenticatedApi(path: string, method = "POST", body?: Record
   });
   const data = await response.json().catch(() => ({ error: "Unknown error" }));
   if (!response.ok) {
+    handleUnauthorizedResponse(response.status, true);
     const errorMessage =
       data.error ||
       data.message ||
@@ -473,7 +485,7 @@ export async function downloadReportExport(params: {
   phase?: string;
   status?: string;
 }) {
-  const token = sessionStorage.getItem("goal_tracker_token");
+  const token = getStoredToken();
   const query = new URLSearchParams();
   Object.entries(params).forEach(([key, value]) => {
     if (value !== undefined && value !== null && value !== "" && value !== "all") {
@@ -485,6 +497,7 @@ export async function downloadReportExport(params: {
     headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
   });
   if (!response.ok) {
+    handleUnauthorizedResponse(response.status, true);
     const err = await response.json().catch(() => ({ error: "Export failed" }));
     throw new Error(err.error || `Export failed with status ${response.status}`);
   }
