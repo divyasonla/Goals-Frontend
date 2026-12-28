@@ -2,12 +2,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import TeacherDashboard from "./TeacherDashboard";
-import { fetchAdminPhaseConfig, fetchAdminPhaseProgress, fetchAdminHolidays, fetchAdminPhaseChangeRequests, reviewAdminPhaseChangeRequest, fetchAdminStudentGoals, fetchAdminStudentGrowth, fetchDailyGoals, fetchReports, fetchTeacherDashboardOverview, fetchWeeklyGoals } from "@/lib/api";
+import { fetchAdminStudents, fetchAdminPhaseConfig, fetchAdminPhaseProgress, fetchAdminHolidays, fetchAdminPhaseChangeRequests, reviewAdminPhaseChangeRequest, fetchAdminStudentGoals, fetchAdminStudentGrowth, fetchDailyGoals, fetchReports, fetchTeacherDashboardOverview, fetchWeeklyGoals } from "@/lib/api";
 
 vi.mock("@/components/AppLayout", () => ({ default: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: vi.fn() }) }));
 vi.mock("@/lib/api", () => ({
-  fetchAdminStudentGoals: vi.fn(), fetchAdminStudentGrowth: vi.fn(), fetchDailyGoals: vi.fn(), fetchReports: vi.fn(),
+  fetchAdminStudents: vi.fn(), fetchAdminStudentGoals: vi.fn(), fetchAdminStudentGrowth: vi.fn(), fetchDailyGoals: vi.fn(), fetchReports: vi.fn(),
   fetchAdminPhaseConfig: vi.fn(), fetchAdminPhaseProgress: vi.fn(), fetchAdminHolidays: vi.fn(), fetchAdminPhaseChangeRequests: vi.fn(), reviewAdminPhaseChangeRequest: vi.fn(),
   fetchTeacherDashboardOverview: vi.fn(), fetchWeeklyGoals: vi.fn(), updateAdminTask: vi.fn(), deleteAdminTask: vi.fn(),
 }));
@@ -15,7 +15,7 @@ vi.mock("@/lib/api", () => ({
 const overview = {
   success: true as const,
   data: {
-    period: { startDate: "2026-09-27", endDate: "2026-10-03" }, page: 1, limit: 20, totalStudents: 1,
+    period: { startDate: "2026-09-27", endDate: "2026-10-03" }, today: { date: "2026-10-03", totalStudents: 1, submittedStudents: 1, notSubmittedStudents: 0, goalSubmissions: 1 }, page: 1, limit: 20, totalStudents: 1,
     overview: { activeStudents: 1, goalsCreated: 2, goalsCompleted: 1, completionPercent: 50, reflectionCoverage: 50, reflectionGoals: 1, dailyGoals: 2, tasksCompleted: 1, tasksRemaining: 1, taskScope: "accepted task plans on this page" },
     students: [{ id: "student-1", name: "Ari", email: "ari@example.test", goals: 2, dailyGoals: 2, completedGoals: 1, completionPercent: 50, reflections: 1, reflectionCoverage: 50, tasksCompleted: 1, tasksRemaining: 1, lastActivity: "2026-10-02", active: true }],
     commonChallenges: [{ text: "Need more time", count: 2 }],
@@ -26,6 +26,7 @@ const overview = {
 const phaseList = [{ name: "Induction", durationDays: 30, learningTopics: ["Day planning"], outcomes: [], prerequisites: null }, { name: "Phase 1", durationDays: 5, learningTopics: ["HTML"], outcomes: [], prerequisites: ["Induction"] }, { name: "Phase 2", durationDays: 13, learningTopics: ["CSS"], outcomes: [], prerequisites: ["Phase 1"] }, { name: "Phase 3", durationDays: 20, learningTopics: ["Quiz APP"], outcomes: [], prerequisites: ["Flowchart"] }];
 const emptyPhaseResponse = { success: true as const, data: { students: [], page: 1, limit: 20, total: 0, phases: ["Induction", "Phase 1", "Phase 2", "Phase 3"], statusOptions: ["NOT_CONFIGURED", "NOT_STARTED", "ON_TRACK", "BEHIND", "DUE_SOON", "OVERDUE", "COMPLETED"], curriculum: phaseList } };
 const renderPage = (phaseResponse = emptyPhaseResponse, requests: any[] = []) => {
+  vi.mocked(fetchAdminStudents).mockResolvedValue({ success: true, students: [{ _id: "student-1", name: "Ari", email: "ari@example.test" }] });
   vi.mocked(fetchAdminPhaseProgress).mockResolvedValue(phaseResponse);
   vi.mocked(fetchAdminPhaseConfig).mockResolvedValue({ success: true, phaseDurations: { Induction: 30, "Phase 1": 5, "Phase 2": 13, "Phase 3": 20 }, phases: phaseList, induction: phaseList[0], curriculumContext: {}, dueSoonWorkingDays: 3 });
   vi.mocked(fetchAdminHolidays).mockResolvedValue({ success: true, holidays: [] });

@@ -1,5 +1,11 @@
 import { useState, useEffect } from "react";
-import { fetchDailyGoals, fetchWeeklyGoals, fetchReports, fetchAdminStudentGoals, fetchAdminStudentGrowth, fetchTeacherDashboardOverview, fetchAdminPhaseProgress, fetchAdminStudentPhaseProgress, fetchAdminPhaseConfig, fetchAdminHolidays, addAdminHoliday, deleteAdminHoliday, assignStudentPhase, fetchAdminPhaseChangeRequests, reviewAdminPhaseChangeRequest, AdminPhaseProgressRow, PhaseProgress, TeacherDashboardOverview, PhaseChangeReviewRow, CurriculumPhase, updateAdminTask, deleteAdminTask, GoalTask, GoalTaskBreakdown, AdminStudentGrowthData } from "@/lib/api";
+import { useSearchParams } from "react-router-dom";
+import { fetchDailyGoals, fetchWeeklyGoals, fetchReports, fetchAdminStudents, fetchAdminStudentGoals, fetchAdminStudentGrowth, fetchTeacherDashboardOverview, fetchAdminPhaseProgress, fetchAdminStudentPhaseProgress, fetchAdminPhaseConfig, fetchAdminHolidays, addAdminHoliday, deleteAdminHoliday, assignStudentPhase, fetchAdminPhaseChangeRequests, reviewAdminPhaseChangeRequest, approveAdminWeeklyGoal, rejectAdminWeeklyGoal, requestChangesAdminWeeklyGoal, addAdminFeedback, AdminPhaseProgressRow, PhaseProgress, TeacherDashboardOverview, PhaseChangeReviewRow, CurriculumPhase, updateAdminTask, deleteAdminTask, GoalTask, GoalTaskBreakdown, AdminStudentGrowthData } from "@/lib/api";
+import { StudentManagementSection } from "@/components/teacher/StudentManagementSection";
+import { ReportsAnalyticsSection } from "@/components/teacher/ReportsAnalyticsSection";
+import { TeacherFeedbackSection } from "@/components/teacher/TeacherFeedbackSection";
+import { NotificationsSection } from "@/components/teacher/NotificationsSection";
+import { ActivityHistorySection } from "@/components/teacher/ActivityHistorySection";
 import AppLayout from "@/components/AppLayout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -8,17 +14,37 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
-import { Loader2, Trash2, Save, X } from "lucide-react";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Loader2, Trash2, Save, X, CheckCircle2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { formatPhaseDate } from "@/lib/utils";
 
 const TeacherDashboard = () => {
   const { toast } = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [dailyGoals, setDailyGoals] = useState<any[]>([]);
   const [weeklyGoals, setWeeklyGoals] = useState<any[]>([]);
   const [reports, setReports] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState("intelligence");
+  const initialTab = searchParams.get("tab") || "intelligence";
+  const [activeTab, setActiveTabState] = useState(initialTab);
+  const [profileStudentId, setProfileStudentId] = useState("");
+  const [readerFeedbackComment, setReaderFeedbackComment] = useState("");
+  const [readerFeedbackSuggestions, setReaderFeedbackSuggestions] = useState("");
+  const [readerFeedbackType, setReaderFeedbackType] = useState<"goal" | "reflection">("goal");
+  const [readerWeeklyNote, setReaderWeeklyNote] = useState("");
+  const [savingReaderAction, setSavingReaderAction] = useState(false);
+
+  const setActiveTab = (tab: string) => {
+    setActiveTabState(tab);
+    if (tab === "intelligence") setSearchParams({}, { replace: true });
+    else setSearchParams({ tab }, { replace: true });
+  };
+
+  useEffect(() => {
+    const paramTab = searchParams.get("tab") || "intelligence";
+    if (paramTab !== activeTab) setActiveTabState(paramTab);
+  }, [searchParams]);
   const [loadedTabs, setLoadedTabs] = useState<Set<string>>(() => new Set());
 
   const [searchEmail, setSearchEmail] = useState("");
@@ -61,9 +87,32 @@ const TeacherDashboard = () => {
   const [holidayDate, setHolidayDate] = useState("");
   const [holidayName, setHolidayName] = useState("");
   const [savingCalendar, setSavingCalendar] = useState(false);
+  const [approvingWeeklyGoalId, setApprovingWeeklyGoalId] = useState("");
+  const [showTodayList, setShowTodayList] = useState(false);
+  const [readingGoal, setReadingGoal] = useState<{
+    id?: string;
+    studentId?: string;
+    studentName: string;
+    studentEmail: string;
+    timeframe: "daily" | "weekly";
+    dateOrWeek: string;
+    goal: string;
+    status: string;
+    reflection?: string;
+    wentWell?: string;
+    challenges?: string;
+    left?: string;
+  } | null>(null);
 
   useEffect(() => {
-    if (activeTab === "intelligence" || loadedTabs.has(activeTab)) return;
+    let cancelled = false;
+    fetchAdminStudents().then((result) => { if (!cancelled) setStudents(result.students || []); })
+      .catch((err: any) => { if (!cancelled) toast({ title: "Unable to load student list", description: err.message, variant: "destructive" }); });
+    return () => { cancelled = true; };
+  }, [toast]);
+
+  useEffect(() => {
+    if (["intelligence", "students", "reports-analytics", "notifications", "feedback", "activity"].includes(activeTab) || loadedTabs.has(activeTab)) return;
     let cancelled = false;
     setLoading(true);
     const load = async () => {
@@ -96,7 +145,6 @@ const TeacherDashboard = () => {
       .then((result) => {
         if (cancelled) return;
         setOverview(result.data);
-        setStudents(result.data.students.map((student) => ({ _id: student.id, name: student.name, email: student.email })));
         setOverviewError("");
       })
       .catch((err: any) => { if (!cancelled) setOverviewError(err.message || "Unable to load intelligence overview."); })
@@ -126,27 +174,90 @@ const TeacherDashboard = () => {
     return () => { cancelled = true; };
   }, [phasePage, phaseFilter, phaseStatusFilter, overviewSearch, phaseRefresh]);
 
+  const isPendingStatus = (status?: string) => String(status || "Pending").trim().toLowerCase() === "pending";
+
   const reloadAdminStudent = async (studentId = selectedStudentId) => {
     if (!studentId) return;
     setTaskLoading(true);
     try {
-      const [studentGoals, studentGrowth, phaseResult] = await Promise.all([
+      const [goalsRes, growthRes, phaseRes] = await Promise.allSettled([
         fetchAdminStudentGoals(studentId),
         fetchAdminStudentGrowth(studentId),
         fetchAdminStudentPhaseProgress(studentId),
       ]);
-      setSelectedStudentData(studentGoals);
-      setSelectedStudentGrowth(studentGrowth.data);
-      setSelectedStudentPhase(phaseResult.data);
-      setPhaseDraft(phaseResult.data.phase || "");
-      setPhaseDateDraft(phaseResult.data.phaseStartDate || "");
-    } catch (err: any) {
-      setSelectedStudentData(null);
-      setSelectedStudentGrowth(null);
-      setSelectedStudentPhase(null);
-      toast({ title: "Unable to load student growth and tasks", description: err.message, variant: "destructive" });
+
+      if (goalsRes.status === "fulfilled") {
+        setSelectedStudentData(goalsRes.value);
+      } else {
+        setSelectedStudentData(null);
+        toast({ title: "Unable to load student goals", description: goalsRes.reason?.message || "Failed to load goals.", variant: "destructive" });
+      }
+
+      if (growthRes.status === "fulfilled") {
+        setSelectedStudentGrowth(growthRes.value.data);
+      } else {
+        setSelectedStudentGrowth(null);
+      }
+
+      if (phaseRes.status === "fulfilled") {
+        setSelectedStudentPhase(phaseRes.value.data);
+        setPhaseDraft(phaseRes.value.data.phase || "");
+        setPhaseDateDraft(phaseRes.value.data.phaseStartDate || "");
+      } else {
+        setSelectedStudentPhase(null);
+      }
     } finally {
       setTaskLoading(false);
+    }
+  };
+
+  const openGoalDetails = (goal: any, timeframe: "daily" | "weekly") => {
+    const email = String(goal.email || "").trim();
+    const student = students.find((candidate) => candidate.email.toLowerCase() === email.toLowerCase());
+    setReadingGoal({
+      id: goal.id,
+      studentId: student?._id,
+      studentName: student?.name || goal.username || email || "Student",
+      studentEmail: email,
+      timeframe,
+      dateOrWeek: timeframe === "daily" ? (goal.date || "") : (goal.week || goal.date || ""),
+      goal: timeframe === "daily" ? (goal.dailyGoal || goal.goal || "") : (goal.weeklyGoal || goal.goal || ""),
+      status: goal.status || "Pending",
+      reflection: goal.reflection,
+      wentWell: goal.wentWell,
+      challenges: goal.challenges,
+      left: goal.left,
+    });
+    if (student && student._id !== selectedStudentId) {
+      setSelectedStudentId(student._id);
+    }
+  };
+
+  const approveWeeklyGoal = async (goal: { id?: string; email?: string; studentId?: string }) => {
+    const student = goal.studentId
+      ? students.find((candidate) => candidate._id === goal.studentId) || { _id: goal.studentId, name: "Student", email: goal.email || "" }
+      : students.find((candidate) => candidate.email.toLowerCase() === String(goal.email || "").toLowerCase());
+    if (!student || !goal.id) {
+      toast({ title: "Approval unavailable", description: "Student account or goal ID could not be resolved.", variant: "destructive" });
+      return;
+    }
+    setApprovingWeeklyGoalId(goal.id);
+    try {
+      await approveAdminWeeklyGoal(student._id, goal.id);
+      setWeeklyGoals((current) => current.map((item) => item.id === goal.id ? { ...item, status: "Approved" } : item));
+      setSelectedStudentData((current) => current ? {
+        ...current,
+        goals: {
+          ...current.goals,
+          weekly: current.goals.weekly.map((item: any) => item.id === goal.id ? { ...item, status: "Approved" } : item),
+        },
+      } : current);
+      setReadingGoal((current) => current && current.id === goal.id ? { ...current, status: "Approved" } : current);
+      toast({ title: "Weekly goal approved", description: `${student.name}'s weekly goal is approved.` });
+    } catch (err: any) {
+      toast({ title: "Approval failed", description: err.message, variant: "destructive" });
+    } finally {
+      setApprovingWeeklyGoalId("");
     }
   };
 
@@ -302,8 +413,13 @@ const TeacherDashboard = () => {
 
         {/* Tabs */}
         <Tabs value={activeTab} onValueChange={setActiveTab}>
-          <TabsList className="w-full sm:w-auto">
+          <TabsList className="w-full sm:w-auto flex-wrap h-auto">
             <TabsTrigger value="intelligence">Intelligence</TabsTrigger>
+            <TabsTrigger value="students">Student Management</TabsTrigger>
+            <TabsTrigger value="reports-analytics">Reports & Export</TabsTrigger>
+            <TabsTrigger value="notifications">Notifications</TabsTrigger>
+            <TabsTrigger value="feedback">Feedback</TabsTrigger>
+            <TabsTrigger value="activity">Activity History</TabsTrigger>
             <TabsTrigger value="daily">Daily Goals</TabsTrigger>
             <TabsTrigger value="weekly">Weekly Goals</TabsTrigger>
             <TabsTrigger value="reports">AI Reports</TabsTrigger>
@@ -330,6 +446,60 @@ const TeacherDashboard = () => {
                     <div className="rounded-md border p-3"><p className="text-xs text-muted-foreground">Reflection coverage · page</p><p className="text-2xl font-semibold">{overview.overview.reflectionCoverage === null ? "—" : `${overview.overview.reflectionCoverage}%`}</p><p className="text-xs text-muted-foreground">{overview.overview.reflectionGoals} of {overview.overview.dailyGoals} daily goals</p></div>
                     <div className="rounded-md border p-3"><p className="text-xs text-muted-foreground">Goals created · page</p><p className="text-2xl font-semibold">{overview.overview.goalsCreated}</p></div>
                     <div className="rounded-md border p-3"><p className="text-xs text-muted-foreground">Tasks completed · page plans</p><p className="text-2xl font-semibold">{overview.overview.tasksCompleted}</p><p className="text-xs text-muted-foreground">{overview.overview.tasksRemaining} remaining</p></div>
+                  </div>
+                  <div className="mt-4 rounded-md border border-primary/20 bg-primary/5 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-sm font-semibold">Today's daily goal check · {overview.today.date}</p>
+                      {(overview.today.submittedList || overview.today.notSubmittedList) && (
+                        <Button type="button" variant="outline" size="sm" onClick={() => setShowTodayList((v) => !v)}>
+                          {showTodayList ? "Hide student list" : "View who filled / not filled"}
+                        </Button>
+                      )}
+                    </div>
+                    <div className="mt-2 grid grid-cols-1 gap-2 text-sm sm:grid-cols-3">
+                      <p><span className="font-semibold">{overview.today.totalStudents}</span> total students</p>
+                      <p><span className="font-semibold text-green-700">{overview.today.submittedStudents}</span> submitted today</p>
+                      <p><span className="font-semibold text-amber-700">{overview.today.notSubmittedStudents}</span> have not submitted</p>
+                    </div>
+                    <p className="mt-1 text-xs text-muted-foreground">{overview.today.goalSubmissions} goal row(s) submitted; each student is counted once.</p>
+                    {showTodayList && (overview.today.submittedList || overview.today.notSubmittedList) && (
+                      <div className="mt-4 grid gap-4 border-t pt-3 md:grid-cols-2">
+                        <div>
+                          <p className="text-xs font-semibold uppercase tracking-wide text-green-700 mb-2">
+                            Filled today ({overview.today.submittedList?.length ?? overview.today.submittedStudents})
+                          </p>
+                          {overview.today.submittedList && overview.today.submittedList.length > 0 ? (
+                            <ul className="max-h-48 space-y-1 overflow-y-auto text-xs">
+                              {overview.today.submittedList.map((s) => (
+                                <li key={s.id} className="flex items-center justify-between rounded bg-background px-2 py-1 border">
+                                  <span className="truncate">{s.name} <span className="text-muted-foreground">({s.email})</span></span>
+                                  <Button type="button" variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={() => { setSelectedStudentId(s.id); document.getElementById("student-detail")?.scrollIntoView({ behavior: "smooth" }); }}>View</Button>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <p className="text-xs text-muted-foreground">No students have filled today's goal yet.</p>
+                          )}
+                        </div>
+                        <div>
+                          <p className="text-xs font-semibold uppercase tracking-wide text-amber-700 mb-2">
+                            Not filled today ({overview.today.notSubmittedList?.length ?? overview.today.notSubmittedStudents})
+                          </p>
+                          {overview.today.notSubmittedList && overview.today.notSubmittedList.length > 0 ? (
+                            <ul className="max-h-48 space-y-1 overflow-y-auto text-xs">
+                              {overview.today.notSubmittedList.map((s) => (
+                                <li key={s.id} className="flex items-center justify-between rounded bg-background px-2 py-1 border">
+                                  <span className="truncate">{s.name} <span className="text-muted-foreground">({s.email})</span></span>
+                                  <Button type="button" variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={() => { setSelectedStudentId(s.id); document.getElementById("student-detail")?.scrollIntoView({ behavior: "smooth" }); }}>View</Button>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <p className="text-xs text-muted-foreground">All students have filled today's goal!</p>
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
                   <p className="mt-3 text-xs text-muted-foreground">Period: {overview.period.startDate} – {overview.period.endDate}. {overview.overview.taskScope}. Phase and status progress filters are available in the section below.</p>
                   <div className="mt-5 overflow-x-auto">
@@ -423,6 +593,7 @@ const TeacherDashboard = () => {
                           <TableHead>Status</TableHead>
                           <TableHead className="hidden md:table-cell">Went Well</TableHead>
                           <TableHead className="hidden sm:table-cell">Challenges</TableHead>
+                          <TableHead>Review</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
@@ -436,6 +607,7 @@ const TeacherDashboard = () => {
                             <TableCell><Badge variant={statusColor(g.status)}>{g.status}</Badge></TableCell>
                             <TableCell className="hidden md:table-cell max-w-[150px] truncate text-sm text-muted-foreground">{g.wentWell || "—"}</TableCell>
                             <TableCell className="hidden sm:table-cell max-w-[150px] truncate text-sm text-muted-foreground">{g.challenges || "—"}</TableCell>
+                            <TableCell><Button type="button" size="sm" variant="outline" onClick={() => openGoalDetails(g, "daily")}>Read goal & reflection</Button></TableCell>
                           </TableRow>
                         ))}
                       </TableBody>
@@ -460,6 +632,7 @@ const TeacherDashboard = () => {
                           <TableHead>Goal</TableHead>
                           <TableHead>Status</TableHead>
                           <TableHead className="hidden sm:table-cell">Challenges</TableHead>
+                          <TableHead>Review</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
@@ -472,6 +645,7 @@ const TeacherDashboard = () => {
                             <TableCell className="max-w-[200px] truncate text-sm">{g.weeklyGoal}</TableCell>
                             <TableCell><Badge variant={statusColor(g.status)}>{g.status}</Badge></TableCell>
                             <TableCell className="hidden sm:table-cell max-w-[150px] truncate text-sm text-muted-foreground">{g.challenges || "—"}</TableCell>
+                            <TableCell><div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant="outline" onClick={() => openGoalDetails(g, "weekly")}>Read goal & reflection</Button>{isPendingStatus(g.status) && <Button type="button" size="sm" disabled={Boolean(approvingWeeklyGoalId)} onClick={() => approveWeeklyGoal(g)}>{approvingWeeklyGoalId === g.id ? "Approving…" : "Approve"}</Button>}</div></TableCell>
                           </TableRow>
                         ))}
                       </TableBody>
@@ -511,6 +685,25 @@ const TeacherDashboard = () => {
                 ))
               )}
             </div>
+          </TabsContent>
+          <TabsContent value="students">
+            <StudentManagementSection initialStudentId={profileStudentId} />
+          </TabsContent>
+
+          <TabsContent value="reports-analytics">
+            <ReportsAnalyticsSection students={students} />
+          </TabsContent>
+
+          <TabsContent value="notifications">
+            <NotificationsSection onOpenStudent={(id) => { setProfileStudentId(id); setActiveTab("students"); }} />
+          </TabsContent>
+
+          <TabsContent value="feedback">
+            <TeacherFeedbackSection students={students} />
+          </TabsContent>
+
+          <TabsContent value="activity">
+            <ActivityHistorySection students={students} />
           </TabsContent>
         </Tabs>
 
@@ -598,9 +791,22 @@ const TeacherDashboard = () => {
               </div>
               <div className="space-y-2">
                 <h3 className="font-semibold">Goals</h3>
-                {[...selectedStudentData.goals.daily, ...selectedStudentData.goals.weekly].map((goal, index) => (
+                {[...selectedStudentData.goals.daily, ...selectedStudentData.goals.weekly].map((goal: any, index) => (
                   <div key={`${goal.timeframe}-${goal.date}-${index}`} className="rounded-md border p-3 text-sm">
-                    <div className="flex justify-between gap-3"><span className="font-medium">{goal.timeframe === "daily" ? "Daily" : "Weekly"} · {goal.date}</span><span>{goal.status}</span></div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-medium">{goal.timeframe === "daily" ? "Daily" : "Weekly"} · {goal.date}</span>
+                      <div className="flex items-center gap-2">
+                        <Badge variant={statusColor(goal.status)}>{goal.status}</Badge>
+                        <Button type="button" size="sm" variant="outline" onClick={() => openGoalDetails({ ...goal, email: selectedStudentData.student.email, username: selectedStudentData.student.name }, goal.timeframe === "weekly" ? "weekly" : "daily")}>
+                          Read
+                        </Button>
+                        {goal.timeframe === "weekly" && isPendingStatus(goal.status) && goal.id && (
+                          <Button type="button" size="sm" disabled={Boolean(approvingWeeklyGoalId)} onClick={() => approveWeeklyGoal({ id: goal.id, studentId: selectedStudentData.student._id, email: selectedStudentData.student.email })}>
+                            {approvingWeeklyGoalId === goal.id ? "Approving…" : "Approve"}
+                          </Button>
+                        )}
+                      </div>
+                    </div>
                     <p className="mt-1">{goal.goal}</p>
                     {(goal.reflection || goal.wentWell || goal.challenges || goal.left) && <div className="mt-2 space-y-1 border-t pt-2 text-muted-foreground">
                       {goal.reflection && <p><span className="font-medium text-foreground">Reflection:</span> {goal.reflection}</p>}
@@ -650,6 +856,139 @@ const TeacherDashboard = () => {
           </CardContent>
         </Card>
       </div>
+
+      <Dialog open={Boolean(readingGoal)} onOpenChange={(open) => { if (!open) setReadingGoal(null); }}>
+        <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
+          {readingGoal && (
+            <>
+              <DialogHeader>
+                <div className="flex items-center justify-between gap-2 pr-6">
+                  <DialogTitle>{readingGoal.timeframe === "daily" ? "Daily Goal & Reflection" : "Weekly Goal & Reflection"}</DialogTitle>
+                  <Badge variant={statusColor(readingGoal.status)}>{readingGoal.status}</Badge>
+                </div>
+                <DialogDescription>
+                  {readingGoal.studentName} ({readingGoal.studentEmail}) · {readingGoal.dateOrWeek}
+                </DialogDescription>
+              </DialogHeader>
+              <div className="space-y-4 text-sm">
+                <div className="rounded-md border bg-muted/30 p-3">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-1">Goal</p>
+                  <p className="whitespace-pre-wrap">{readingGoal.goal || "—"}</p>
+                </div>
+                <div className="space-y-2 rounded-md border p-3">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Reflection</p>
+                  {readingGoal.reflection || readingGoal.wentWell || readingGoal.challenges || readingGoal.left ? (
+                    <div className="space-y-2">
+                      {readingGoal.reflection && <div><p className="font-medium">Summary / Reflection:</p><p className="whitespace-pre-wrap text-muted-foreground">{readingGoal.reflection}</p></div>}
+                      {readingGoal.wentWell && <div><p className="font-medium">What went well:</p><p className="whitespace-pre-wrap text-muted-foreground">{readingGoal.wentWell}</p></div>}
+                      {readingGoal.challenges && <div><p className="font-medium">Challenges:</p><p className="whitespace-pre-wrap text-muted-foreground">{readingGoal.challenges}</p></div>}
+                      {readingGoal.left && <div><p className="font-medium">Still to do:</p><p className="whitespace-pre-wrap text-muted-foreground">{readingGoal.left}</p></div>}
+                    </div>
+                  ) : (
+                    <p className="text-muted-foreground">No reflection submitted yet.</p>
+                  )}
+                </div>
+              </div>
+              <div className="space-y-3 border-t pt-3">
+                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Add Teacher Feedback</p>
+                <div className="flex gap-2">
+                  <Button type="button" size="sm" variant={readerFeedbackType === "goal" ? "default" : "outline"} onClick={() => setReaderFeedbackType("goal")}>
+                    Goal Feedback
+                  </Button>
+                  <Button type="button" size="sm" variant={readerFeedbackType === "reflection" ? "default" : "outline"} onClick={() => setReaderFeedbackType("reflection")}>
+                    Reflection Feedback
+                  </Button>
+                </div>
+                <Textarea
+                  placeholder="Write feedback comment for student..."
+                  value={readerFeedbackComment}
+                  onChange={(e) => setReaderFeedbackComment(e.target.value)}
+                />
+                <Input
+                  placeholder="Improvement suggestions (optional)..."
+                  value={readerFeedbackSuggestions}
+                  onChange={(e) => setReaderFeedbackSuggestions(e.target.value)}
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={savingReaderAction || !readerFeedbackComment.trim() || !readingGoal.studentId || !readingGoal.id}
+                  onClick={async () => {
+                    if (!readingGoal.studentId || !readingGoal.id) return;
+                    setSavingReaderAction(true);
+                    try {
+                      await addAdminFeedback({
+                        studentId: readingGoal.studentId,
+                        targetType: readerFeedbackType === "reflection" ? "reflection" : (readingGoal.timeframe === "weekly" ? "weekly_goal" : "daily_goal"),
+                        relatedGoalId: readingGoal.id,
+                        goalTextSnapshot: readingGoal.goal,
+                        reflectionSnapshot: readingGoal.reflection || readingGoal.wentWell || readingGoal.challenges || readingGoal.left || "",
+                        comment: readerFeedbackComment.trim(),
+                        suggestions: readerFeedbackSuggestions.trim(),
+                      });
+                      setReaderFeedbackComment("");
+                      setReaderFeedbackSuggestions("");
+                      toast({ title: "Feedback sent", description: "Student has been notified." });
+                    } catch (err: any) {
+                      toast({ title: "Feedback failed", description: err.message, variant: "destructive" });
+                    } finally {
+                      setSavingReaderAction(false);
+                    }
+                  }}
+                >
+                  {savingReaderAction ? "Saving…" : "Save Feedback"}
+                </Button>
+              </div>
+              {readingGoal.timeframe === "weekly" && readingGoal.status !== "Approved" && readingGoal.id && readingGoal.studentId && (
+                <div className="space-y-2 border-t pt-3">
+                  <Input
+                    placeholder="Reason / requested changes (for Reject or Request Changes)..."
+                    value={readerWeeklyNote}
+                    onChange={(e) => setReaderWeeklyNote(e.target.value)}
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" size="sm" variant="outline" disabled={savingReaderAction || !readerWeeklyNote.trim()} onClick={async () => {
+                      if (!readingGoal.studentId || !readingGoal.id) return;
+                      setSavingReaderAction(true);
+                      try {
+                        await requestChangesAdminWeeklyGoal(readingGoal.studentId, readingGoal.id, readerWeeklyNote.trim());
+                        setWeeklyGoals((curr) => curr.map((w) => w.id === readingGoal.id ? { ...w, status: "Changes Requested" } : w));
+                        setReadingGoal((curr) => curr ? { ...curr, status: "Changes Requested" } : curr);
+                        setReaderWeeklyNote("");
+                        toast({ title: "Changes requested" });
+                      } catch (err: any) {
+                        toast({ title: "Failed", description: err.message, variant: "destructive" });
+                      } finally { setSavingReaderAction(false); }
+                    }}>Request Changes</Button>
+                    <Button type="button" size="sm" variant="destructive" disabled={savingReaderAction || !readerWeeklyNote.trim()} onClick={async () => {
+                      if (!readingGoal.studentId || !readingGoal.id) return;
+                      setSavingReaderAction(true);
+                      try {
+                        await rejectAdminWeeklyGoal(readingGoal.studentId, readingGoal.id, readerWeeklyNote.trim());
+                        setWeeklyGoals((curr) => curr.map((w) => w.id === readingGoal.id ? { ...w, status: "Rejected" } : w));
+                        setReadingGoal((curr) => curr ? { ...curr, status: "Rejected" } : curr);
+                        setReaderWeeklyNote("");
+                        toast({ title: "Weekly goal rejected" });
+                      } catch (err: any) {
+                        toast({ title: "Failed", description: err.message, variant: "destructive" });
+                      } finally { setSavingReaderAction(false); }
+                    }}>Reject</Button>
+                  </div>
+                </div>
+              )}
+              <DialogFooter className="gap-2 sm:gap-0">
+                {readingGoal.timeframe === "weekly" && isPendingStatus(readingGoal.status) && readingGoal.id && (
+                  <Button type="button" disabled={Boolean(approvingWeeklyGoalId)} onClick={() => approveWeeklyGoal({ id: readingGoal.id, studentId: readingGoal.studentId, email: readingGoal.studentEmail })}>
+                    <CheckCircle2 className="mr-1.5 h-4 w-4" />
+                    {approvingWeeklyGoalId === readingGoal.id ? "Approving…" : "Approve Weekly Goal"}
+                  </Button>
+                )}
+                <Button type="button" variant="outline" onClick={() => setReadingGoal(null)}>Close</Button>
+              </DialogFooter>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
     </AppLayout>
   );
 };

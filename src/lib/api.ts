@@ -29,11 +29,11 @@ async function callBackend(endpoint: string, body: Record<string, unknown>, auth
 }
 
 // Auth
-export const login = (email: string, password: string) =>
-  callBackend("login", { email, password });
+export const login = (email: string, password: string, teacherAccessCode?: string) =>
+  callBackend("login", { email, password, teacherAccessCode });
 
-export const signup = (username: string, email: string, password: string, role: string, confirmPassword?: string) =>
-  callBackend("signup", { name: username, email, password, role, confirmPassword });
+export const signup = (username: string, email: string, password: string, role: string, confirmPassword?: string, teacherAccessCode?: string) =>
+  callBackend("signup", { name: username, email, password, role, confirmPassword, teacherAccessCode });
 
 // Forgot Password
 export const forgotPassword = (email: string) =>
@@ -155,6 +155,15 @@ export interface TeacherOverviewStudent {
 
 export interface TeacherDashboardOverview {
   period: { startDate: string; endDate: string };
+  today: {
+    date: string;
+    totalStudents: number;
+    submittedStudents: number;
+    notSubmittedStudents: number;
+    goalSubmissions: number;
+    submittedList?: Array<{ id: string; name: string; email: string }>;
+    notSubmittedList?: Array<{ id: string; name: string; email: string }>;
+  };
   page: number;
   limit: number;
   totalStudents: number;
@@ -194,6 +203,301 @@ export const fetchAdminStudentGoals = (studentId: string) =>
     goals: { daily: Array<{ goal: string; timeframe: string; date: string; status: string; reflection?: string; wentWell?: string; challenges?: string; left?: string }>; weekly: Array<{ goal: string; timeframe: string; date: string; status: string; reflection?: string; wentWell?: string; challenges?: string; left?: string }> };
     breakdowns: GoalTaskBreakdown[];
   }>;
+
+export const approveAdminWeeklyGoal = (studentId: string, goalId: string) =>
+  callAuthenticatedApi(`admin/students/${encodeURIComponent(studentId)}/weekly-goals/${encodeURIComponent(goalId)}/approve`, "PATCH", {}) as Promise<{
+    success: true;
+    message: string;
+    goal: { id: string; status: "Approved" };
+  }>;
+
+export const rejectAdminWeeklyGoal = (studentId: string, goalId: string, reason: string) =>
+  callAuthenticatedApi(`admin/students/${encodeURIComponent(studentId)}/weekly-goals/${encodeURIComponent(goalId)}/reject`, "PATCH", { reason }) as Promise<{
+    success: true;
+    message: string;
+    goal: { id: string; status: "Rejected" };
+  }>;
+
+export const requestChangesAdminWeeklyGoal = (studentId: string, goalId: string, comment: string) =>
+  callAuthenticatedApi(`admin/students/${encodeURIComponent(studentId)}/weekly-goals/${encodeURIComponent(goalId)}/request-changes`, "PATCH", { comment }) as Promise<{
+    success: true;
+    message: string;
+    goal: { id: string; status: "Changes Requested" };
+  }>;
+
+export type StudentAccountStatus = "active" | "inactive" | "dropout";
+
+export interface ManagedStudentRow {
+  id: string;
+  name: string;
+  email: string;
+  currentPhase: string | null;
+  phaseStartDate: string | null;
+  studentStatus: StudentAccountStatus;
+  joinedAt: string | null;
+}
+
+export interface StudentProfileData {
+  student: ManagedStudentRow & { timezone: string };
+  summary: {
+    totalDailyGoals: number;
+    completedDailyGoals: number;
+    dailyReflectionsCount: number;
+    totalWeeklyGoals: number;
+    approvedWeeklyGoals: number;
+    pendingWeeklyGoals: number;
+    feedbackCount: number;
+  };
+  dailyGoals: Array<{ id: string; rowIndex: number; goal: string; timeframe: "daily"; date: string; status: string; reflection?: string; wentWell?: string; challenges?: string; left?: string; phase?: string }>;
+  weeklyGoals: Array<{ id: string; rowIndex: number; goal: string; timeframe: "weekly"; date: string; status: string; reflection?: string; wentWell?: string; challenges?: string; left?: string; phase?: string }>;
+  breakdowns: GoalTaskBreakdown[];
+  feedbacks: FeedbackItem[];
+  auditLogs: AuditLogEntry[];
+}
+
+export const fetchManagedStudents = (params: { search?: string; status?: string; phase?: string; page?: number; limit?: number } = {}) => {
+  const query = new URLSearchParams();
+  if (params.search) query.set("search", params.search);
+  if (params.status && params.status !== "all") query.set("status", params.status);
+  if (params.phase && params.phase !== "all") query.set("phase", params.phase);
+  query.set("page", String(params.page || 1));
+  query.set("limit", String(params.limit || 20));
+  return callAuthenticatedApi(`admin/students/manage?${query.toString()}`, "GET") as Promise<{
+    success: true;
+    data: {
+      students: ManagedStudentRow[];
+      summary: { total: number; active: number; inactive: number; dropout: number };
+      phases: string[];
+      page: number;
+      limit: number;
+      total: number;
+    };
+  }>;
+};
+
+export const fetchStudentProfile = (studentId: string) =>
+  callAuthenticatedApi(`admin/students/${encodeURIComponent(studentId)}/profile`, "GET") as Promise<{
+    success: true;
+    data: StudentProfileData;
+  }>;
+
+export const updateStudentStatus = (studentId: string, status: StudentAccountStatus, reason = "") =>
+  callAuthenticatedApi(`admin/students/${encodeURIComponent(studentId)}/status`, "PATCH", { status, reason }) as Promise<{
+    success: true;
+    message: string;
+    student: { id: string; studentStatus: StudentAccountStatus };
+  }>;
+
+export interface FeedbackItem {
+  _id: string;
+  studentId: string;
+  studentName: string;
+  studentEmail: string;
+  authorId: string;
+  authorName: string;
+  authorEmail: string;
+  targetType: "daily_goal" | "weekly_goal" | "reflection";
+  relatedGoalId: string;
+  goalTextSnapshot?: string;
+  reflectionSnapshot?: string;
+  comment: string;
+  suggestions?: string;
+  isReadByStudent: boolean;
+  readAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const addAdminFeedback = (payload: {
+  studentId: string;
+  targetType: "daily_goal" | "weekly_goal" | "reflection";
+  relatedGoalId: string;
+  goalTextSnapshot?: string;
+  reflectionSnapshot?: string;
+  comment: string;
+  suggestions?: string;
+}) => callAuthenticatedApi("admin/feedback", "POST", payload as unknown as Record<string, unknown>) as Promise<{ success: true; feedback: FeedbackItem }>;
+
+export const updateAdminFeedback = (feedbackId: string, payload: { comment: string; suggestions?: string }) =>
+  callAuthenticatedApi(`admin/feedback/${encodeURIComponent(feedbackId)}`, "PATCH", payload as unknown as Record<string, unknown>) as Promise<{ success: true; feedback: FeedbackItem }>;
+
+export const fetchAdminFeedback = (params: { studentId?: string; targetType?: string; page?: number; limit?: number } = {}) => {
+  const query = new URLSearchParams();
+  if (params.studentId) query.set("studentId", params.studentId);
+  if (params.targetType && params.targetType !== "all") query.set("targetType", params.targetType);
+  query.set("page", String(params.page || 1));
+  query.set("limit", String(params.limit || 25));
+  return callAuthenticatedApi(`admin/feedback?${query.toString()}`, "GET") as Promise<{
+    success: true;
+    data: { feedbacks: FeedbackItem[]; total: number; page: number; limit: number };
+  }>;
+};
+
+export const fetchMyFeedback = () =>
+  callAuthenticatedApi("feedback/mine", "GET") as Promise<{
+    success: true;
+    data: { feedbacks: FeedbackItem[]; unreadCount: number };
+  }>;
+
+export const markFeedbackRead = (feedbackId: string) =>
+  callAuthenticatedApi(`feedback/${encodeURIComponent(feedbackId)}/read`, "PATCH", {}) as Promise<{ success: true; feedback: FeedbackItem }>;
+
+export interface AppNotification {
+  _id: string;
+  recipientId: string;
+  recipientRole: string;
+  type: string;
+  title: string;
+  message: string;
+  studentId?: string | null;
+  actorId?: string | null;
+  relatedRecordId?: string;
+  relatedType?: string;
+  isRead: boolean;
+  readAt?: string | null;
+  createdAt: string;
+}
+
+export const fetchNotifications = (limit = 40) =>
+  callAuthenticatedApi(`notifications?limit=${limit}`, "GET") as Promise<{
+    success: true;
+    data: { notifications: AppNotification[]; unreadCount: number };
+  }>;
+
+export const markNotificationRead = (notificationId: string) =>
+  callAuthenticatedApi(`notifications/${encodeURIComponent(notificationId)}/read`, "PATCH", {}) as Promise<{ success: true; notification: AppNotification }>;
+
+export const markAllNotificationsRead = () =>
+  callAuthenticatedApi("notifications/read-all", "PATCH", {}) as Promise<{ success: true; message: string }>;
+
+export interface AuditLogEntry {
+  id: string;
+  action: string;
+  studentId: string;
+  studentName: string;
+  studentEmail: string;
+  performedById: string;
+  performedByName: string;
+  performedByEmail: string;
+  performedByRole: string;
+  goalId: string;
+  timeframe: string;
+  actionDescription: string;
+  previousValue: unknown;
+  updatedValue: unknown;
+  details: Record<string, unknown>;
+  performedAt: string;
+}
+
+export const fetchAdminAuditLogs = (params: { studentId?: string; teacherId?: string; action?: string; startDate?: string; endDate?: string; page?: number; limit?: number } = {}) => {
+  const query = new URLSearchParams();
+  if (params.studentId) query.set("studentId", params.studentId);
+  if (params.teacherId) query.set("teacherId", params.teacherId);
+  if (params.action && params.action !== "all") query.set("action", params.action);
+  if (params.startDate) query.set("startDate", params.startDate);
+  if (params.endDate) query.set("endDate", params.endDate);
+  query.set("page", String(params.page || 1));
+  query.set("limit", String(params.limit || 30));
+  return callAuthenticatedApi(`admin/audit-logs?${query.toString()}`, "GET") as Promise<{
+    success: true;
+    data: { logs: AuditLogEntry[]; total: number; page: number; limit: number };
+  }>;
+};
+
+export interface ReportsAnalyticsData {
+  filters: {
+    date: string;
+    weekStart: string;
+    weekEnd: string;
+    month: string;
+    regularMinPercent: number;
+    irregularMinPercent: number;
+  };
+  daily: {
+    date: string;
+    totalActiveStudents: number;
+    goalsSubmittedCount: number;
+    goalsNotSubmittedCount: number;
+    reflectionsSubmittedCount: number;
+    reflectionsNotSubmittedCount: number;
+    goalsSubmittedStudents: Array<{ id: string; name: string; email: string; phase: string; goalsCount: number; hasReflection: boolean; feedbackGiven: boolean }>;
+    goalsNotSubmittedStudents: Array<{ id: string; name: string; email: string; phase: string }>;
+    reflectionsSubmittedStudents: Array<{ id: string; name: string; email: string; phase: string }>;
+    reflectionsNotSubmittedStudents: Array<{ id: string; name: string; email: string; phase: string }>;
+  };
+  weekly: {
+    startDate: string;
+    endDate: string;
+    totalStudents: number;
+    regularCount: number;
+    irregularCount: number;
+    atRiskCount: number;
+    regularStudents: Array<{ id: string; name: string; email: string; phase: string; daysSubmitted: number; totalDays: number; submissionPercent: number; category: string }>;
+    irregularStudents: Array<{ id: string; name: string; email: string; phase: string; daysSubmitted: number; totalDays: number; submissionPercent: number; category: string }>;
+    atRiskStudents: Array<{ id: string; name: string; email: string; phase: string; daysSubmitted: number; totalDays: number; submissionPercent: number; category: string }>;
+    approvalStats: { total: number; approved: number; pending: number; changesRequested: number; rejected: number };
+    studentStats: Array<{ id: string; name: string; email: string; phase: string; studentStatus: string; daysSubmitted: number; totalDays: number; reflectionDays: number; submissionPercent: number; category: string }>;
+  };
+  monthly: {
+    month: string;
+    startDate: string;
+    endDate: string;
+    trends: Array<{ date: string; goalsSubmitted: number; reflectionsSubmitted: number }>;
+    studentPerformance: Array<{ id: string; name: string; email: string; phase: string; studentStatus: string; daysSubmitted: number; reflectionDays: number; submissionPercent: number; firstHalfDays: number; secondHalfDays: number; consistencyTrend: string }>;
+    improvingStudents: Array<{ id: string; name: string; email: string; firstHalfDays: number; secondHalfDays: number }>;
+    decliningStudents: Array<{ id: string; name: string; email: string; firstHalfDays: number; secondHalfDays: number }>;
+  };
+}
+
+export const fetchReportsAnalytics = (params: { date?: string; weekStart?: string; weekEnd?: string; month?: string; regularMinPercent?: number; irregularMinPercent?: number; studentId?: string; phase?: string; status?: string } = {}) => {
+  const query = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== "" && value !== "all") {
+      query.set(key, String(value));
+    }
+  });
+  return callAuthenticatedApi(`admin/reports/analytics?${query.toString()}`, "GET") as Promise<{
+    success: true;
+    data: ReportsAnalyticsData;
+  }>;
+};
+
+export async function downloadReportExport(params: {
+  type: "daily_goals" | "daily_reflections" | "weekly_submission" | "monthly_submission" | "student_complete" | "weekly_approval";
+  format: "csv" | "xlsx";
+  date?: string;
+  weekStart?: string;
+  weekEnd?: string;
+  month?: string;
+  studentId?: string;
+  phase?: string;
+  status?: string;
+}) {
+  const token = sessionStorage.getItem("goal_tracker_token");
+  const query = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== "" && value !== "all") {
+      query.set(key, String(value));
+    }
+  });
+  const response = await fetch(`${BACKEND_URL}/admin/reports/export?${query.toString()}`, {
+    method: "GET",
+    headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+  });
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({ error: "Export failed" }));
+    throw new Error(err.error || `Export failed with status ${response.status}`);
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${params.type}-${params.date || new Date().toISOString().slice(0, 10)}.${params.format}`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
 
 export const updateAdminTask = (taskId: string, task: GoalTask) =>
   callAuthenticatedApi(`admin/tasks/${encodeURIComponent(taskId)}`, "PATCH", task as unknown as Record<string, unknown>);

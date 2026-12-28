@@ -13,6 +13,7 @@ import StudentReportsPage from "./pages/StudentReportsPage";
 import StudentSettingsPage from "./pages/StudentSettingsPage";
 import StudentGrowthPage from "./pages/StudentGrowthPage";
 import StudentMentorPage from "./pages/StudentMentorPage";
+import StudentFeedbackPage from "./pages/StudentFeedbackPage";
 import TeacherDashboard from "./pages/TeacherDashboard";
 import NotFound from "./pages/NotFound";
 import DashboardPage from "./pages/DashboardPage";
@@ -37,6 +38,7 @@ const App = () => (
             <Route path="/student/settings" element={<ProtectedRoute allowedRole="student"><StudentSettingsPage /></ProtectedRoute>} />
             <Route path="/student/growth" element={<ProtectedRoute allowedRole="student"><StudentGrowthPage /></ProtectedRoute>} />
             <Route path="/student/mentor" element={<ProtectedRoute allowedRole="student"><StudentMentorPage /></ProtectedRoute>} />
+            <Route path="/student/feedback" element={<ProtectedRoute allowedRole="student"><StudentFeedbackPage /></ProtectedRoute>} />
             <Route path="/teacher" element={<ProtectedRoute allowedRole="teacher"><TeacherDashboard /></ProtectedRoute>} />
             <Route path="*" element={<NotFound />} />
           </Routes>

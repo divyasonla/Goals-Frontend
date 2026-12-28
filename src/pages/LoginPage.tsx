@@ -14,6 +14,7 @@ import { Dialog, DialogTrigger, DialogContent, DialogHeader, DialogTitle, Dialog
 const LoginPage = () => {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [teacherAccessCode, setTeacherAccessCode] = useState("");
   const [loading, setLoading] = useState(false);
   const [isForgotOpen, setIsForgotOpen] = useState(false);
   const [alertInfo, setAlertInfo] = useState<{
@@ -42,7 +43,7 @@ const LoginPage = () => {
 
     setLoading(true);
     try {
-      const data = await login(email.trim(), password);
+      const data = await login(email.trim(), password, teacherAccessCode);
       setUser(data.user, data.token);
       toast({
         title: "Welcome back!",
@@ -61,7 +62,22 @@ const LoginPage = () => {
         msg.toLowerCase().includes("no account found") ||
         msg.toLowerCase().includes("user not found");
 
-      if (isPasswordMismatch) {
+      const isTeacherCodeRequired =
+        err.code === "TEACHER_ACCESS_CODE_REQUIRED" ||
+        err.code === "TEACHER_LOGIN_UNAVAILABLE";
+
+      if (isTeacherCodeRequired) {
+        setAlertInfo({
+          title: "Admin Secret Code Required",
+          message: msg,
+          type: "error"
+        });
+        toast({
+          title: "Admin Secret Code Required",
+          description: msg,
+          variant: "destructive"
+        });
+      } else if (isPasswordMismatch) {
         setAlertInfo({
           title: "Incorrect Password",
           message: "The password you entered does not match our records. Please try again or reset your password.",
@@ -228,6 +244,11 @@ const LoginPage = () => {
                   if (alertInfo) setAlertInfo(null);
                 }}
               />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="teacher-access-code">Teacher access code</Label>
+              <Input id="teacher-access-code" type="password" autoComplete="off" value={teacherAccessCode} onChange={(event) => setTeacherAccessCode(event.target.value)} placeholder="Required for teacher accounts" />
+              <p className="text-xs text-muted-foreground">Students can leave this blank. Teachers need the code issued by an administrator.</p>
             </div>
             <Button type="submit" className="w-full" disabled={loading}>
               {loading ? <Loader className="mr-2 h-4 w-4 animate-spin" /> : null}

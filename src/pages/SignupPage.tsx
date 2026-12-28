@@ -16,6 +16,7 @@ const SignupPage = () => {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [teacherAccessCode, setTeacherAccessCode] = useState("");
   const [role, setRole] = useState("student");
   const [loading, setLoading] = useState(false);
   const [alertInfo, setAlertInfo] = useState<{
@@ -32,10 +33,10 @@ const SignupPage = () => {
     e.preventDefault();
     setAlertInfo(null);
 
-    if (!username.trim() || !email.trim() || !password.trim() || !confirmPassword.trim() || !role) {
+    if (!username.trim() || !email.trim() || !password.trim() || !confirmPassword.trim() || !role || (role === "teacher" && !teacherAccessCode.trim())) {
       setAlertInfo({
         title: "Missing Fields",
-        message: "Please fill in all fields (Full Name, Email, Password, Confirm Password, and Role).",
+        message: "Please fill in all required fields. Teacher accounts also need the teacher access code from an administrator.",
         type: "validation"
       });
       toast({ title: "Validation Error", description: "Please fill in all fields.", variant: "destructive" });
@@ -68,7 +69,7 @@ const SignupPage = () => {
 
     setLoading(true);
     try {
-      const data = await signup(username.trim(), email.trim(), password, role, confirmPassword);
+      const data = await signup(username.trim(), email.trim(), password, role, confirmPassword, teacherAccessCode);
       setUser(data.user, data.token);
       toast({
         title: "Account Created!",
@@ -206,10 +207,15 @@ const SignupPage = () => {
                 <SelectTrigger><SelectValue placeholder="Select your role" /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="student">Student</SelectItem>
+                  <SelectItem value="teacher">Teacher</SelectItem>
                 </SelectContent>
               </Select>
-              <p className="text-xs text-muted-foreground">Teacher/Admin accounts are provisioned by an administrator.</p>
+              <p className="text-xs text-muted-foreground">Teacher signup requires an access code provided by an administrator.</p>
             </div>
+            {role === "teacher" && <div className="space-y-2">
+              <Label htmlFor="teacher-access-code">Teacher access code</Label>
+              <Input id="teacher-access-code" type="password" autoComplete="off" value={teacherAccessCode} onChange={(event) => setTeacherAccessCode(event.target.value)} placeholder="Enter the code from your administrator" />
+            </div>}
           </CardContent>
           <CardFooter className="flex flex-col gap-4">
             <Button type="submit" className="w-full" disabled={loading}>

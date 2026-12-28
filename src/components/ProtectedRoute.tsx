@@ -19,8 +19,14 @@ const ProtectedRoute = ({ children, allowedRole }: ProtectedRouteProps) => {
   }
 
   if (!user) return <Navigate to="/login" replace />;
-  if (allowedRole && user.role !== allowedRole) {
-    return <Navigate to={user.role === "teacher" ? "/teacher" : "/student"} replace />;
+  const isStaff = ["teacher", "admin", "aa"].includes(String(user.role || "").toLowerCase());
+  if (allowedRole) {
+    if (allowedRole === "teacher" && !isStaff) {
+      return <Navigate to="/student" replace />;
+    }
+    if (allowedRole !== "teacher" && user.role !== allowedRole) {
+      return <Navigate to={isStaff ? "/teacher" : "/student"} replace />;
+    }
   }
 
   return <>{children}</>;

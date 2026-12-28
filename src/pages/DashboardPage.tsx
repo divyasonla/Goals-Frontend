@@ -12,7 +12,7 @@ const DashboardPage = () => {
       navigate("/login");
     } else {
       // Redirect based on user role
-      if (user.role === "teacher") {
+      if (["teacher", "admin", "aa"].includes(String(user.role || "").toLowerCase())) {
         navigate("/teacher");
       } else if (user.role === "student") {
         navigate("/student");
